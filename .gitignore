@@ -1,0 +1,52 @@
+# General
+.DS_Store
+Thumbs.db
+*.log
+
+# VS Code
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+env/
+.env
+
+# Node
+node_modules/
+npm-debug.log
+yarn-error.log
+pnpm-debug.log
+
+# Dashboard
+dashboard/dist/
+dashboard/coverage/
+dashboard/.env
+dashboard/.env.local
+dashboard/.env.*.local
+
+# Ad Service
+ad-service/venv/
+ad-service/.env
+ad-service/.pytest_cache/
+ad-service/htmlcov/
+
+# Local Dev
+docker-compose.override.yml
+*.local
+
+# Editor/OS Files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?

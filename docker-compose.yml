@@ -1,0 +1,41 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: pp_ads_postgres
+    environment:
+      POSTGRES_DB: ad_platform
+      POSTGRES_USER: ads_user
+      POSTGRES_PASSWORD: ads_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db:/docker-entrypoint-initdb.d
+    restart: always
+
+  redis:
+    image: redis:7
+    container_name: pp_ads_redis
+    ports:
+      - "6379:6379"
+    restart: always
+
+  ad-service:
+    build: ./ad-service
+    container_name: pp_ads_service
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./ad-service:/app
+    depends_on:
+      - postgres
+      - redis
+
+  dashboard:
+    build: ./dashboard
+    container_name: pp_ads_dashboard
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./dashboard:/app
+      - /app/node_modules
+    restart: always
