@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .routers import ads
 from .routers import reports
 from .routers import auth
+from .routers import admin
 from .services.sync_worker import sync_all_active_campaigns
 
 # --------------------
@@ -31,3 +32,4 @@ app.add_middleware(
 app.include_router(ads.router)
 app.include_router(reports.router)
 app.include_router(auth.router)
+app.include_router(admin.router)

@@ -50,6 +50,30 @@ def log_impression(
     platform: str,
     repeat_override: bool
 ):
+    # 1. Redis Counters (Real-time Pacing)
+    # We need to know "window_start" to increment the correct counter?
+    # Actually, for pacing, we often just need "recent" or "all time" depending on strategy.
+    # The selection logic uses a time window (7 days or 30 days).
+    # To support that efficienty in Redis without massive keys, we can use:
+    # - A simplistic approach: Increment a "total" counter and maybe expire it?
+    # - Better: Increment a counter for the current "day" or "hour", and sum them up?
+    # - Even simpler matching the SQL logic: The SQL counts `timestamp >= window_start`.
+    # Let's use a sorted set `ZADD` with timestamp as score? 
+    # NO, that's too much memory for high volume.
+    # CONSTANT TIME approach:
+    # Use bucketed counters: `pp:stats:campaign:{id}:{placement}:YYYYMMDD`
+    # When reading, we sum up the keys for the days in the window.
+    
+    from datetime import datetime
+    today = datetime.utcnow().strftime("%Y%m%d")
+    
+    # Increment Campaign Counter
+    redis_client.incr(f"pp:stats:campaign:{campaign_id}:{placement_type}:{today}")
+    
+    # Increment Total Counter for Placement (for fair share calc)
+    redis_client.incr(f"pp:stats:total:{placement_type}:{today}")
+
+    # 2. SQL Logging (Async / Analysis)
     conn = get_db()
     cur = conn.cursor()
 
