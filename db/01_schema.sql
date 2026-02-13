@@ -16,6 +16,7 @@ CREATE TABLE campaigns (
   placement_type TEXT CHECK (
     placement_type IN ('leaderboard','bigbox','superbigbox')
   ),
+  redirect_url TEXT NOT NULL,
   target_share NUMERIC(5,2) NOT NULL,
   status TEXT CHECK (status IN ('active','paused')),
   start_date DATE,

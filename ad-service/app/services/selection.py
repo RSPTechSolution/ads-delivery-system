@@ -1,5 +1,7 @@
 import random
 from ..core.database import get_db
+from datetime import datetime, timedelta
+
 
 # --------------------
 # Share & Pacing (Step 3)
@@ -10,8 +12,8 @@ def get_total_impressions(placement_type: str) -> int:
     cur = conn.cursor()
 
     cur.execute(
-        "SELECT COUNT(*) FROM ad_impressions WHERE placement_type = %s",
-        (placement_type,)
+        "SELECT COUNT(*) FROM ad_impressions WHERE placement_type = %s AND timestamp >= %s",
+        (placement_type, get_window_start(placement_type))
     )
 
     total = cur.fetchone()[0]
@@ -19,7 +21,7 @@ def get_total_impressions(placement_type: str) -> int:
     conn.close()
     return total
 
-def get_campaign_impressions(campaign_id: int, placement_type: str) -> int:
+def get_campaign_impressions(campaign_id: int, placement_type: str, window_start: datetime) -> int:
     conn = get_db()
     cur = conn.cursor()
 
@@ -29,8 +31,9 @@ def get_campaign_impressions(campaign_id: int, placement_type: str) -> int:
         FROM ad_impressions
         WHERE campaign_id = %s
           AND placement_type = %s
+          AND timestamp >= %s
         """,
-        (campaign_id, placement_type)
+        (campaign_id, placement_type, window_start)
     )
 
     count = cur.fetchone()[0]
@@ -115,24 +118,48 @@ def apply_context_priority(campaign_ids, focus_area, capability):
     return preferred if preferred else fallback
 
 
+def get_window_start(placement_type):
+    now = datetime.utcnow()
+
+    if placement_type == "leaderboard":
+        return now - timedelta(days=7)
+    else:
+        return now - timedelta(days=30)
+
 def pick_campaign_by_share(
     campaigns,
     placement_type: str,
     focus_area: str,
     capability: str | None
 ) -> int:
+
+    if not campaigns:
+        return None
+
     total = get_total_impressions(placement_type)
 
-    # Startup case
     if total == 0:
         return random.choice(campaigns)[0]
+
+    window_start = get_window_start(placement_type)
 
     deficits = []
     max_deficit = None
 
-    for campaign_id, target_share in campaigns:
-        actual = get_campaign_impressions(campaign_id, placement_type)
-        expected = total * (target_share / 100)
+    for campaign_id, db_target_share in campaigns:
+
+        actual = get_campaign_impressions(
+            campaign_id,
+            placement_type,
+            window_start
+        )
+
+        if placement_type == "leaderboard":
+            target_share = 100.0 / len(campaigns)
+        else:
+            target_share = db_target_share
+
+        expected = total * (target_share / 100.0)
         deficit = expected - actual
 
         deficits.append((campaign_id, deficit))
@@ -140,26 +167,21 @@ def pick_campaign_by_share(
         if max_deficit is None or deficit > max_deficit:
             max_deficit = deficit
 
-    # 1️⃣ campaigns that are MOST owed
     most_owed = [
-        cid for cid, d in deficits if d == max_deficit
+        cid for cid, d in deficits
+        if abs(d - max_deficit) < 0.0001
     ]
 
-    # 2️⃣ context preference INSIDE most-owed set
-    context_matched = []
-
-    for cid in most_owed:
+    # Context preference inside most-owed
+    context_matched = [
+        cid for cid in most_owed
         if (
             (focus_area and campaign_matches_focus(cid, focus_area)) or
             (capability and campaign_matches_capability(cid, capability))
-        ):
-            context_matched.append(cid)
+        )
+    ]
 
-    # 3️⃣ final pick
-    if context_matched:
-        return random.choice(context_matched)
-
-    return random.choice(most_owed)
+    return random.choice(context_matched or most_owed)
 
 
 
@@ -192,12 +214,29 @@ def fetch_creatives_for_campaign(campaign_id: int):
 
 def build_candidates(campaign_id: int):
     creatives = fetch_creatives_for_campaign(campaign_id)
+    campaign_redirect_url = get_campaign_redirect_url(campaign_id)
     return [
         {
             "campaign_id": campaign_id,
             "creative_id": c["creative_id"],
             "media_url": c["media_url"],
+            "redirect_url": campaign_redirect_url,
             "repeat_override": False
         }
         for c in creatives
     ]
+
+def get_campaign_redirect_url(campaign_id: int):
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute(
+        "SELECT redirect_url FROM campaigns WHERE id = %s",
+        (campaign_id,)
+    )
+
+    row = cur.fetchone()
+    cur.close()
+    conn.close()
+
+    return row[0] if row else "/"

@@ -3,12 +3,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from .routers import ads
 from .routers import reports
 from .routers import auth
+from .services.sync_worker import sync_all_active_campaigns
 
 # --------------------
 # App & Clients
 # --------------------
 
 app = FastAPI()
+
+@app.on_event("startup")
+def initial_sync():
+    sync_all_active_campaigns()
 
 origins = [
     "http://localhost:5173",

@@ -75,13 +75,14 @@ def ad_request(req: AdRequest, background_tasks: BackgroundTasks):
         creative_id=chosen["creative_id"],
         context_id=context_id,
         visitor_id=req.visitor_id,
-        redirect_url=chosen["media_url"]  # placeholder for now
+        redirect_url=chosen["redirect_url"]  # placeholder for now
     )
 
     return {
         "campaign_id": chosen["campaign_id"],
         "creative_id": chosen["creative_id"],
         "media_url": chosen["media_url"],
+        "redirect_url": chosen["redirect_url"],
         "click_url": f"/ad/click?t={token}",
         "context_id": context_id,
         "repeat_override": chosen["repeat_override"]

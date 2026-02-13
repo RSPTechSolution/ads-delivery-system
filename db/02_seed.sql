@@ -21,21 +21,22 @@ INSERT INTO campaigns (
   advertiser_id,
   name,
   placement_type,
+  redirect_url,
   target_share,
   status,
   start_date,
   end_date
 ) VALUES
-(1,'Leaderboard Campaign A','leaderboard',30,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(2,'Leaderboard Campaign B','leaderboard',20,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(3,'Leaderboard Campaign C','leaderboard',30,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(4,'Leaderboard Campaign D','leaderboard',10,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(5,'Leaderboard Campaign E','leaderboard',10,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(6,'Leaderboard Campaign F','leaderboard',25,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(7,'Leaderboard Campaign G','leaderboard',9,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(8,'Leaderboard Campaign H','leaderboard',10,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(9,'Leaderboard Campaign I','leaderboard',30,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
-(10,'Leaderboard Campaign J','leaderboard',20,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days');
+(1,'Leaderboard Campaign A','leaderboard','https://www.google.com',30,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(2,'Leaderboard Campaign B','leaderboard','https://www.google.com',20,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(3,'Leaderboard Campaign C','leaderboard','https://www.google.com',30,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(4,'Leaderboard Campaign D','leaderboard','https://www.google.com',10,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(5,'Leaderboard Campaign E','leaderboard','https://www.google.com',10,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(6,'Leaderboard Campaign F','leaderboard','https://www.google.com',25,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(7,'Leaderboard Campaign G','leaderboard','https://www.google.com',9,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(8,'Leaderboard Campaign H','leaderboard','https://www.google.com',10,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(9,'Leaderboard Campaign I','leaderboard','https://www.google.com',30,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days'),
+(10,'Leaderboard Campaign J','leaderboard','https://www.google.com',20,'active',CURRENT_DATE,CURRENT_DATE + INTERVAL '30 days');
 
 
 -- =========================================
@@ -44,7 +45,9 @@ INSERT INTO campaigns (
 -- =========================================
 INSERT INTO creatives (campaign_id, media_url, status) VALUES
 (1,'https://media.potatopro.com/pulsemaster-new-leaderboard-20260110.mp4','active'),
+(1,'https://media.potatopro.com/elea-leaderboad-20241112.jpg','active'),
 (2,'https://media.potatopro.com/elea-leaderboad-20241112.mp4','active'),
+(1,'https://media.potatopro.com/heat-and-control-leaderboard-20250622.jpg','active'),
 (3,'https://media.potatopro.com/heat-and-control-leaderboard-20250622.mp4','active'),
 (4,'https://media.potatopro.com/elea-leaderboad-20241112.jpg','active'),
 (5,'https://media.potatopro.com/tomra-leaderboar-20251224.jpg','active'),
