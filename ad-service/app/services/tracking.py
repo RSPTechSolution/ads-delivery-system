@@ -133,3 +133,35 @@ def log_click(
     conn.commit()
     cur.close()
     conn.close()
+
+# --------------------
+# System Telemetry
+# --------------------
+
+def track_latency(endpoint: str, duration_ms: float):
+    """
+    Logs latency to a Redis list for P99 calculation.
+    We'll keep the last 1000 samples per endpoint.
+    """
+    key = f"stats:latency:{endpoint}"
+    pipe = redis_client.pipeline()
+    pipe.lpush(key, duration_ms)
+    pipe.ltrim(key, 0, 999) # Keep only last 1000
+    pipe.execute()
+
+def track_rejection(reason: str):
+    """
+    Increments a counter for why an ad was not returned.
+    """
+    # Use valid redis key for hash
+    redis_client.hincrby("stats:rejections", reason, 1)
+
+def track_request_outcome(placement_type: str, is_empty: bool):
+    """
+    Tracks total requests vs empty responses for "Empty Slot Rate"
+    """
+    pipe = redis_client.pipeline()
+    pipe.incr(f"stats:requests:{placement_type}:total")
+    if is_empty:
+         pipe.incr(f"stats:requests:{placement_type}:empty")
+    pipe.execute()

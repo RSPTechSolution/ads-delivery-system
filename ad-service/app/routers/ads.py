@@ -19,6 +19,8 @@ def ad_request(req: AdRequest, background_tasks: BackgroundTasks):
     # Note: Passed req.placement_type instead of req object, as refactored function expects str
     campaigns = selection.fetch_eligible_campaigns(req.placement_type)
     if not campaigns:
+        tracking.track_rejection("No Eligible Campaigns")
+        tracking.track_request_outcome(req.placement_type, is_empty=True)
         return {"ad": None}
 
     # Step 3: Fairness
@@ -32,6 +34,8 @@ def ad_request(req: AdRequest, background_tasks: BackgroundTasks):
 
     candidates = selection.build_candidates(chosen_campaign_id)
     if not candidates:
+        tracking.track_rejection("No Candidates for Campaign")
+        tracking.track_request_outcome(req.placement_type, is_empty=True)
         return {"ad": None}
 
     # Step 4: Cooldowns
@@ -45,6 +49,8 @@ def ad_request(req: AdRequest, background_tasks: BackgroundTasks):
 
     # Never empty slot
     if not filtered:
+        # If we had forced repeats, we'd log that here?
+        # Actually logic below forces repeats if empty.
         for c in candidates:
             c["repeat_override"] = True
         filtered = candidates
@@ -69,6 +75,9 @@ def ad_request(req: AdRequest, background_tasks: BackgroundTasks):
         chosen["campaign_id"],
         chosen["creative_id"]
     )
+
+    # Success Telemetry
+    tracking.track_request_outcome(req.placement_type, is_empty=False)
 
     token = tracking.create_click_token(
         campaign_id=chosen["campaign_id"],
@@ -103,6 +112,8 @@ def page_ad_request(
         )
 
         if not campaigns:
+            tracking.track_rejection("No Eligible Campaigns (Page Slot)")
+            tracking.track_request_outcome(slot.placement_type, is_empty=True)
             continue
     
         # Remove campaigns already shown on this page (HARD rule)
@@ -113,6 +124,7 @@ def page_ad_request(
 
         # If all campaigns exhausted, allow reuse as last resort
         if not page_safe_campaigns:
+            # We could log a "soft" rejection here or just a note
             page_safe_campaigns = campaigns
 
         chosen_campaign_id = selection.pick_campaign_by_share(
@@ -123,7 +135,10 @@ def page_ad_request(
         )
 
         candidates = selection.build_candidates(chosen_campaign_id)
-
+        if not candidates:
+             tracking.track_rejection("No Candidates for Campaign (Page Slot)")
+             tracking.track_request_outcome(slot.placement_type, is_empty=True)
+             continue
 
         filtered = frequency.apply_cooldowns(
             candidates,
@@ -175,6 +190,9 @@ def page_ad_request(
             chosen["campaign_id"],
             chosen["creative_id"]
         )
+
+        # Success Telemetry
+        tracking.track_request_outcome(slot.placement_type, is_empty=False)
 
         ads.append({
             "slot_id": slot.slot_id,

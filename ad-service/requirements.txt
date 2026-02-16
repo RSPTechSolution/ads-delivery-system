@@ -5,3 +5,4 @@ redis
 pyjwt
 bcrypt
 requests
+numpy
