@@ -518,3 +518,32 @@ def system_rejections_report():
 
     results.sort(key=lambda x: x["count"], reverse=True)
     return results
+
+@router.get("/sync/status")
+def get_last_sync():
+
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""
+        SELECT id, status, started_at, completed_at, duration_seconds
+        FROM sync_history
+        ORDER BY started_at DESC
+        LIMIT 1;
+    """)
+
+    row = cur.fetchone()
+
+    cur.close()
+    conn.close()
+
+    if not row:
+        return {"message": "No sync history found"}
+
+    return {
+        "sync_id": row[0],
+        "status": row[1],
+        "started_at": row[2],
+        "completed_at": row[3],
+        "duration_seconds": row[4]
+    }

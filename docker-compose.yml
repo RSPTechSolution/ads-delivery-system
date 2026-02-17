@@ -26,6 +26,8 @@ services:
 
   ad-service:
     build: ./ad-service
+    env_file:
+      - .env
     container_name: pp_ads_service
     ports:
       - "8000:8000"

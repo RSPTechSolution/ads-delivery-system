@@ -4,7 +4,9 @@ from .routers import ads
 from .routers import reports
 from .routers import auth
 from .routers import admin
-from .services.sync_worker import sync_all_active_campaigns
+from .services.sync import run_full_sync
+from .core.database import redis_client
+import asyncio
 
 # --------------------
 # App & Clients
@@ -13,8 +15,27 @@ from .services.sync_worker import sync_all_active_campaigns
 app = FastAPI()
 
 @app.on_event("startup")
-def initial_sync():
-    sync_all_active_campaigns()
+async def initial_sync():
+    asyncio.create_task(startup_sync_task())
+
+
+async def startup_sync_task():
+    try:
+        # Prevent multiple workers running sync simultaneously
+        lock = redis_client.set("pp:sync_lock", "1", nx=True, ex=300)
+        if not lock:
+            print("Sync already running. Skipping startup sync.")
+            return
+
+        print("Running startup sync...")
+        run_full_sync()
+        print("Startup sync completed.")
+
+        redis_client.delete("pp:sync_lock")
+
+    except Exception as e:
+        print(f"Startup sync failed: {e}")
+        redis_client.delete("pp:sync_lock")
 
 origins = [
     "http://localhost:5173",
