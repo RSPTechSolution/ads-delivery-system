@@ -1,6 +1,9 @@
 import uuid
 import json
 from ..core.database import get_db, redis_client
+from ..core.logger import get_logger
+
+logger = get_logger("ad-tracking")
 
 # --------------------
 # Context & Tracking
@@ -11,7 +14,8 @@ def build_context_id(
     platform: str,
     focus_area: str,
     capability: str | None
-) -> str:
+    ) -> str:
+
     cap = capability if capability else "none"
     return f"{placement_type}|{platform}|{focus_area}|{cap}"
 
@@ -21,7 +25,7 @@ def create_click_token(
     context_id: str,
     visitor_id: str,
     redirect_url: str
-) -> str:
+    ) -> str:
     token = uuid.uuid4().hex
 
     key = f"adclick:{token}"
@@ -41,6 +45,9 @@ def create_click_token(
 
     return token
 
+
+
+
 def log_impression(
     visitor_id: str,
     campaign_id: int,
@@ -48,91 +55,104 @@ def log_impression(
     placement_type: str,
     context_id: str,
     platform: str,
-    repeat_override: bool
+    repeat_override: bool,
+    slot_position: str,
+    device_size: str,
+    render_status: str = "success",
+    display_time_ms: int | None = None,
+    snapshot_url: str | None = None
 ):
-    # 1. Redis Counters (Real-time Pacing)
-    # We need to know "window_start" to increment the correct counter?
-    # Actually, for pacing, we often just need "recent" or "all time" depending on strategy.
-    # The selection logic uses a time window (7 days or 30 days).
-    # To support that efficienty in Redis without massive keys, we can use:
-    # - A simplistic approach: Increment a "total" counter and maybe expire it?
-    # - Better: Increment a counter for the current "day" or "hour", and sum them up?
-    # - Even simpler matching the SQL logic: The SQL counts `timestamp >= window_start`.
-    # Let's use a sorted set `ZADD` with timestamp as score? 
-    # NO, that's too much memory for high volume.
-    # CONSTANT TIME approach:
-    # Use bucketed counters: `pp:stats:campaign:{id}:{placement}:YYYYMMDD`
-    # When reading, we sum up the keys for the days in the window.
-    
-    from datetime import datetime
-    today = datetime.utcnow().strftime("%Y%m%d")
-    
-    # Increment Campaign Counter
-    redis_client.incr(f"pp:stats:campaign:{campaign_id}:{placement_type}:{today}")
-    
-    # Increment Total Counter for Placement (for fair share calc)
-    redis_client.incr(f"pp:stats:total:{placement_type}:{today}")
+    """
+    Production-safe impression logging.
+    This must NEVER break ad delivery.
+    """
 
-    # 2. SQL Logging (Async / Analysis)
-    conn = get_db()
-    cur = conn.cursor()
+    try:
+        conn = get_db()
+        cur = conn.cursor()
 
-    cur.execute(
-        """
-        INSERT INTO ad_impressions (
-            visitor_id_hash,
-            campaign_id,
-            creative_id,
-            placement_type,
-            context_id,
-            platform,
-            repeat_override
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
-        """,
-        (
-            visitor_id,
-            campaign_id,
-            creative_id,
-            placement_type,
-            context_id,
-            platform,
-            repeat_override
+        cur.execute(
+            """
+            INSERT INTO ad_impressions (
+                visitor_id,
+                campaign_id,
+                creative_id,
+                placement_type,
+                slot_position,
+                device_size,
+                context_id,
+                platform,
+                render_status,
+                display_time_ms,
+                snapshot_url,
+                repeat_override
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                visitor_id,
+                campaign_id,
+                creative_id,
+                placement_type,
+                slot_position,
+                device_size,
+                context_id,
+                platform,
+                render_status,
+                display_time_ms,
+                snapshot_url,
+                repeat_override
+            )
         )
-    )
 
-    conn.commit()
-    cur.close()
-    conn.close()
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    except Exception as e:
+        logger.error(f"Impression logging failed: {e}")
+
 
 def log_click(
     visitor_id: str,
     campaign_id: int,
     creative_id: int,
-    context_id: str
+    context_id: str,
+    slot_position: str,
+    device_size: str
 ):
-    conn = get_db()
-    cur = conn.cursor()
+    try:
+        conn = get_db()
+        cur = conn.cursor()
 
-    cur.execute(
-        """
-        INSERT INTO ad_clicks (
-            visitor_id_hash,
-            campaign_id,
-            creative_id,
-            context_id
-        ) VALUES (%s, %s, %s, %s)
-        """,
-        (
-            visitor_id,
-            campaign_id,
-            creative_id,
-            context_id
+        cur.execute(
+            """
+            INSERT INTO ad_clicks (
+                visitor_id,
+                campaign_id,
+                creative_id,
+                slot_position,
+                device_size,
+                context_id
+            )
+            VALUES (%s, %s, %s, %s, %s, %s)
+            """,
+            (
+                visitor_id,
+                campaign_id,
+                creative_id,
+                slot_position,
+                device_size,
+                context_id
+            )
         )
-    )
 
-    conn.commit()
-    cur.close()
-    conn.close()
+        conn.commit()
+        cur.close()
+        conn.close()
+
+    except Exception as e:
+        logger.error(f"Click logging failed: {e}")
 
 # --------------------
 # System Telemetry

@@ -334,59 +334,6 @@ def advertiser_summary(advertiser_id: int):
     return results
 
 
-@router.get("/share")
-def share_report(
-    placement_type: str,
-    window_days: int = 7,
-    user=Depends(require_user)
-):
-    conn = get_db()
-    cur = conn.cursor()
-
-    base_query = """
-        SELECT
-          c.id,
-          c.name,
-          c.target_share,
-          COUNT(i.id) AS impressions
-        FROM campaigns c
-        LEFT JOIN ad_impressions i
-          ON i.campaign_id = c.id
-         AND i.placement_type = %s
-         AND i.timestamp >= NOW() - INTERVAL '%s days'
-        WHERE c.status = 'active'
-    """
-
-    params = [placement_type, window_days]
-
-    if user["role"] == "advertiser":
-        base_query += " AND c.advertiser_id = %s"
-        params.append(user["advertiser_id"])
-
-    base_query += " GROUP BY c.id, c.name, c.target_share"
-
-    cur.execute(base_query, params)
-    rows = cur.fetchall()
-    results = []
-    total_impressions = sum(row[3] for row in rows)
-    
-    for r in rows:
-        delivered = round(r[3] * 100.0 / total_impressions if total_impressions > 0 else 0, 2)
-        target = r[2]
-        delta = round(delivered - target, 2)
-        results.append({
-            "campaign_id": r[0],
-            "campaign_name": r[1],
-            "promised_share": target,
-            "impressions": r[3],
-            "delivered_share": delivered,
-            "delta": delta
-        })
-
-    cur.close()
-    conn.close()
-    return results
-
 @router.get("/pacing")
 def pacing_report(campaign_id: int):
     conn = get_db()

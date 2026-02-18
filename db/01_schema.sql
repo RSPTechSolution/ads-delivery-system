@@ -2,6 +2,8 @@
 -- SCHEMA: Core Ad Platform Tables
 -- ================================
 
+
+
 CREATE TABLE ad_impressions (
     id BIGSERIAL PRIMARY KEY,
     -- Core
@@ -57,6 +59,63 @@ CREATE TABLE sync_history (
     target_indexes_created INTEGER DEFAULT 0,
     error_message TEXT,
     created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE sync_line_items_tmp (
+    id BIGSERIAL PRIMARY KEY,
+    title TEXT,
+    sync_id INTEGER REFERENCES sync_history(id),
+
+    line_item_id INTEGER,
+    placement_type TEXT,
+
+    company_id INTEGER,
+    creative_id TEXT,
+    media_url TEXT,
+    redirect_url TEXT,
+    video_wrapper TEXT,
+
+    active BOOLEAN,
+    start_ts BIGINT,
+    end_ts BIGINT,
+
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE sync_line_item_targets_tmp (
+    id BIGSERIAL PRIMARY KEY,
+    sync_id INTEGER REFERENCES sync_history(id),
+
+    line_item_id INTEGER,
+    index_type TEXT,  -- topic, product_type, product_group, tag, about, leaderboard, geo_include, geo_exclude
+    value TEXT,
+
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE sync_debug_log (
+    id BIGSERIAL PRIMARY KEY,
+    sync_id INTEGER REFERENCES sync_history(id),
+    level TEXT,
+    step TEXT,
+    message TEXT,
+    payload JSONB,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE sync_raw_payload (
+    id BIGSERIAL PRIMARY KEY,
+    sync_id INTEGER REFERENCES sync_history(id),
+    raw_json JSONB,
+    created_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE TABLE campaign_sort_order (
+    placement_type TEXT NOT NULL,
+    line_item_id INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL,
+    updated_at TIMESTAMP DEFAULT NOW(),
+    PRIMARY KEY (placement_type, line_item_id)
 );
 
 CREATE INDEX idx_impressions_campaign ON ad_impressions(campaign_id);

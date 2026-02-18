@@ -6,3 +6,4 @@ pyjwt
 bcrypt
 requests
 numpy
+jinja2

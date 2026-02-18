@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Campaign Sorting - PotatoPro Admin</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+
+<body>
+    <main class="main-content">
+        <div class="container">
+            <div class="page-header">
+                <div>
+                    <h1>Campaign Sorting</h1>
+                    <p class="subtitle">Drag and drop to reorder campaigns for specific placements.</p>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-primary" onclick="saveOrder()">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"
+                            style="margin-right: 8px;">
+                            <path
+                                d="M19 21H5C4.44772 21 4 20.5523 4 20V4C4 3.44772 4.44772 3 5 3H16L20 7V20C20 20.5523 19.5523 21 19 21Z"
+                                stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                            <path d="M17 21V13H7V21" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                                stroke-linejoin="round" />
+                            <path d="M7 3V8H15" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                                stroke-linejoin="round" />
+                        </svg>
+                        Save Order
+                    </button>
+                </div>
+            </div>
+
+            <div class="controls-section">
+                <form method="get" class="placement-form">
+                    <label for="placement-select" class="form-label">Select Placement</label>
+                    <div class="select-wrapper">
+                        <select name="placement_type" id="placement-select" onchange="this.form.submit()">
+                            <option value="leaderboard" {% if placement_type=="leaderboard" %}selected{% endif %}>
+                                Leaderboard</option>
+                            <option value="bigbox" {% if placement_type=="bigbox" %}selected{% endif %}>BigBox</option>
+                            <option value="supersized bigbox" {% if placement_type=="supersized bigbox" %}selected{%
+                                endif %}>Supersized BigBox</option>
+                        </select>
+                        <svg class="select-icon" width="20" height="20" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </div>
+                </form>
+            </div>
+
+            <div class="list-container">
+                <div class="list-header">
+                    <span>Campaign Name</span>
+                    <span class="drag-hint">Drag handle to reorder</span>
+                </div>
+                <ul id="sortable-list">
+                    {% for c in campaigns %}
+                    <li draggable="true" data-id="{{ c[0] }}">
+                        <div class="drag-handle">
+                            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="8" y1="6" x2="21" y2="6"></line>
+                                <line x1="8" y1="12" x2="21" y2="12"></line>
+                                <line x1="8" y1="18" x2="21" y2="18"></line>
+                                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+                            </svg>
+                        </div>
+                        <span class="campaign-name">{{ c[1] }}</span>
+                        <div class="item-actions">
+                            <span class="status-badge">Active</span>
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
+    </main>
+
+    <script src="/static/sort.js"></script>
+</body>
+
+</html>

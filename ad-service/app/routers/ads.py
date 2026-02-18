@@ -1,14 +1,21 @@
 from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import RedirectResponse
 import json
+
 from ..models.schemas import AdRequest, PageAdRequest
 from ..core.database import redis_client
 from ..services import selection, frequency, tracking
 
 router = APIRouter(prefix="/ad")
 
+
+# =========================================================
+# SINGLE AD REQUEST
+# =========================================================
+
 @router.post("/request")
 def ad_request(req: AdRequest, background_tasks: BackgroundTasks):
+
     context_id = tracking.build_context_id(
         req.placement_type,
         req.platform,
@@ -16,132 +23,133 @@ def ad_request(req: AdRequest, background_tasks: BackgroundTasks):
         req.capability
     )
 
-    # Note: Passed req.placement_type instead of req object, as refactored function expects str
-    campaigns = selection.fetch_eligible_campaigns(req.placement_type)
-    if not campaigns:
-        tracking.track_rejection("No Eligible Campaigns")
+    page_context = {
+        "topic": req.topic,
+        "product_type": req.product_type,
+        "product_group": req.product_group,
+        "geo": req.geo
+    }
+
+    chosen = selection.select_ad(req.placement_type, page_context)
+
+    if not chosen:
+        tracking.track_rejection("No Eligible Line Items")
         tracking.track_request_outcome(req.placement_type, is_empty=True)
         return {"ad": None}
 
-    # Step 3: Fairness
-    chosen_campaign_id = selection.pick_campaign_by_share(
-        campaigns,
-        req.placement_type,
-        req.focus_area,
-        req.capability
-    )
+    candidate = {
+        "campaign_id": chosen["line_item_id"],
+        "creative_id": chosen["creative_id"],
+        "media_url": chosen["media_url"],
+        "redirect_url": chosen["redirect_url"],
+        "repeat_override": False
+    }
 
-
-    candidates = selection.build_candidates(chosen_campaign_id)
-    if not candidates:
-        tracking.track_rejection("No Candidates for Campaign")
-        tracking.track_request_outcome(req.placement_type, is_empty=True)
-        return {"ad": None}
-
-    # Step 4: Cooldowns
     filtered = frequency.apply_cooldowns(
-        candidates,
+        [candidate],
         req.visitor_id,
         req.placement_type,
-        set(),   # empty set for single slot
-        set()   # empty set for single slot
+        set(),
+        set()
     )
 
-    # Never empty slot
     if not filtered:
-        # If we had forced repeats, we'd log that here?
-        # Actually logic below forces repeats if empty.
-        for c in candidates:
-            c["repeat_override"] = True
-        filtered = candidates
+        candidate["repeat_override"] = True
+        filtered = [candidate]
 
-    chosen = filtered[0]
+    chosen_final = filtered[0]
+
+    # --------------------
+    # ASYNC TASKS
+    # --------------------
 
     background_tasks.add_task(
-        tracking.log_impression,
-        req.visitor_id,
-        chosen["campaign_id"],
-        chosen["creative_id"],
+        selection.increment_delivery,
         req.placement_type,
-        context_id,
-        req.platform,
-        chosen["repeat_override"]
+        chosen_final["campaign_id"]
     )
+
+    # background_tasks.add_task(
+    #     tracking.log_impression,
+    #     req.visitor_id,
+    #     chosen_final["campaign_id"],
+    #     chosen_final["creative_id"],
+    #     req.placement_type,
+    #     context_id,
+    #     req.platform,
+    #     chosen_final["repeat_override"],
+    #     req.slot_position,       # REQUIRED
+    #     req.device_size          # REQUIRED
+    # )
 
     background_tasks.add_task(
         frequency.write_ad_memory,
         req.visitor_id,
         req.placement_type,
-        chosen["campaign_id"],
-        chosen["creative_id"]
+        chosen_final["campaign_id"],
+        chosen_final["creative_id"]
     )
 
-    # Success Telemetry
     tracking.track_request_outcome(req.placement_type, is_empty=False)
 
     token = tracking.create_click_token(
-        campaign_id=chosen["campaign_id"],
-        creative_id=chosen["creative_id"],
+        campaign_id=chosen_final["campaign_id"],
+        creative_id=chosen_final["creative_id"],
         context_id=context_id,
         visitor_id=req.visitor_id,
-        redirect_url=chosen["redirect_url"]  # placeholder for now
+        redirect_url=chosen_final["redirect_url"]
     )
 
     return {
-        "campaign_id": chosen["campaign_id"],
-        "creative_id": chosen["creative_id"],
-        "media_url": chosen["media_url"],
-        "redirect_url": chosen["redirect_url"],
+        "campaign_id": chosen_final["campaign_id"],
+        "creative_id": chosen_final["creative_id"],
+        "media_url": chosen_final["media_url"],
+        "redirect_url": chosen_final["redirect_url"],
         "click_url": f"/ad/click?t={token}",
         "context_id": context_id,
-        "repeat_override": chosen["repeat_override"]
+        "repeat_override": chosen_final["repeat_override"]
     }
 
+
+
+# =========================================================
+# PAGE REQUEST (MULTI-SLOT SAFE)
+# =========================================================
+
 @router.post("/page_request")
-def page_ad_request(
-    req: PageAdRequest,
-    background_tasks: BackgroundTasks
-):
+def page_ad_request(req: PageAdRequest, background_tasks: BackgroundTasks):
+
     ads = []
-    request_seen_creatives = set()
     request_seen_campaigns = set()
+    request_seen_creatives = set()
 
     for slot in req.slots:
-        campaigns = selection.fetch_eligible_campaigns(
-            slot.placement_type
+
+        chosen = selection.select_ad(
+            slot.placement_type,
+            req.page_context
         )
 
-        if not campaigns:
-            tracking.track_rejection("No Eligible Campaigns (Page Slot)")
+        if not chosen:
+            tracking.track_rejection("No Eligible Line Items (Page Slot)")
             tracking.track_request_outcome(slot.placement_type, is_empty=True)
             continue
-    
-        # Remove campaigns already shown on this page (HARD rule)
-        page_safe_campaigns = [
-            c for c in campaigns
-            if c[0] not in request_seen_campaigns
-        ]
 
-        # If all campaigns exhausted, allow reuse as last resort
-        if not page_safe_campaigns:
-            # We could log a "soft" rejection here or just a note
-            page_safe_campaigns = campaigns
+        # Page safety check
+        if chosen["line_item_id"] in request_seen_campaigns:
+            # Skip duplicate campaign on same page
+            continue
 
-        chosen_campaign_id = selection.pick_campaign_by_share(
-            page_safe_campaigns,
-            slot.placement_type,
-            req.page_context.get("focus_area"),
-            req.page_context.get("capability")
-        )
-
-        candidates = selection.build_candidates(chosen_campaign_id)
-        if not candidates:
-             tracking.track_rejection("No Candidates for Campaign (Page Slot)")
-             tracking.track_request_outcome(slot.placement_type, is_empty=True)
-             continue
+        candidate = {
+            "campaign_id": chosen["line_item_id"],
+            "creative_id": chosen["creative_id"],
+            "media_url": chosen["media_url"],
+            "redirect_url": chosen["redirect_url"],
+            "repeat_override": False
+        }
 
         filtered = frequency.apply_cooldowns(
-            candidates,
+            [candidate],
             req.visitor_id,
             slot.placement_type,
             request_seen_creatives,
@@ -149,64 +157,61 @@ def page_ad_request(
         )
 
         if not filtered:
-            # Relax Redis cooldowns ONLY
-            page_safe = [
-                c for c in candidates
-                if c["creative_id"] not in request_seen_creatives
-                and c["campaign_id"] not in request_seen_campaigns
-            ]
+            candidate["repeat_override"] = True
+            filtered = [candidate]
 
-            if page_safe:
-                for c in page_safe:
-                    c["repeat_override"] = True
-                filtered = page_safe
-            else:
-                # Absolute last resort (single-campaign inventory)
-                for c in candidates:
-                    c["repeat_override"] = True
-                filtered = candidates
+        chosen_final = filtered[0]
 
+        request_seen_campaigns.add(chosen_final["campaign_id"])
+        request_seen_creatives.add(chosen_final["creative_id"])
 
-        chosen = filtered[0]
-        request_seen_creatives.add(chosen["creative_id"])
-        request_seen_campaigns.add(chosen["campaign_id"])
-
-        # async logging
         background_tasks.add_task(
-            tracking.log_impression,
-            req.visitor_id,
-            chosen["campaign_id"],
-            chosen["creative_id"],
+            selection.increment_delivery,
             slot.placement_type,
-            f"{slot.placement_type}|{req.page_context}",
-            req.platform,
-            chosen["repeat_override"]
+            chosen_final["campaign_id"]
         )
+
+        # background_tasks.add_task(
+        #     tracking.log_impression,
+        #     req.visitor_id,
+        #     chosen_final["campaign_id"],
+        #     chosen_final["creative_id"],
+        #     slot.placement_type,
+        #     f"{slot.placement_type}|{req.page_context}",
+        #     req.platform,
+        #     chosen_final["repeat_override"],
+        #     slot.slot_position,
+        #     req.device_size
+        # )
 
         background_tasks.add_task(
             frequency.write_ad_memory,
             req.visitor_id,
             slot.placement_type,
-            chosen["campaign_id"],
-            chosen["creative_id"]
+            chosen_final["campaign_id"],
+            chosen_final["creative_id"]
         )
 
-        # Success Telemetry
         tracking.track_request_outcome(slot.placement_type, is_empty=False)
 
         ads.append({
             "slot_id": slot.slot_id,
-            "campaign_id": chosen["campaign_id"],
-            "creative_id": chosen["creative_id"],
-            "media_url": chosen["media_url"],
-            "repeat_override": chosen["repeat_override"]
+            "campaign_id": chosen_final["campaign_id"],
+            "creative_id": chosen_final["creative_id"],
+            "media_url": chosen_final["media_url"],
+            "repeat_override": chosen_final["repeat_override"]
         })
 
     return {"ads": ads}
 
 
+# =========================================================
+# CLICK TRACKING
+# =========================================================
+
 @router.get("/click")
 def ad_click(t: str):
+
     key = f"adclick:{t}"
     raw = redis_client.get(key)
 
@@ -215,15 +220,15 @@ def ad_click(t: str):
 
     data = json.loads(raw)
 
-    # Log click
     tracking.log_click(
         visitor_id=data["visitor_id"],
         campaign_id=data["campaign_id"],
         creative_id=data["creative_id"],
-        context_id=data["context_id"]
+        context_id=data["context_id"],
+        slot_position="unknown",
+        device_size="desktop"
     )
 
-    # Redirect immediately
     return RedirectResponse(
         url=data["redirect_url"],
         status_code=302

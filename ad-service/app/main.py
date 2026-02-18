@@ -3,16 +3,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from .routers import ads
 from .routers import reports
 from .routers import auth
-from .routers import admin
+from .routers import sorting
 from .services.sync import run_full_sync
+from .services import admin
 from .core.database import redis_client
 import asyncio
+from fastapi.staticfiles import StaticFiles
+
 
 # --------------------
 # App & Clients
 # --------------------
 
 app = FastAPI()
+app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
 
 @app.on_event("startup")
 async def initial_sync():
@@ -72,4 +77,5 @@ app.add_middleware(TimingMiddleware)
 app.include_router(ads.router)
 app.include_router(reports.router)
 app.include_router(auth.router)
+app.include_router(sorting.router)
 app.include_router(admin.router)

@@ -20,6 +20,10 @@ TMP_PREFIX = "pp_tmp:"
 LIVE_PREFIX = "pp:"
 
 
+# ========================================================
+# MAIN SYNC
+# ========================================================
+
 def run_full_sync():
 
     start_time = time.time()
@@ -35,7 +39,9 @@ def run_full_sync():
     }
 
     try:
-        response = requests.get(    
+        log_debug(sync_id, "INFO", "FETCH_START", "Fetching Drupal export")
+
+        response = requests.get(
             DRUPAL_EXPORT_URL,
             auth=HTTPBasicAuth(NGINX_USER, NGINX_PASS),
             timeout=60
@@ -43,9 +49,18 @@ def run_full_sync():
         response.raise_for_status()
 
         data = response.json()
+        store_raw_snapshot(sync_id, data)
+
         line_items = data.get("line_items", [])
         stats["total_line_items"] = len(line_items)
 
+        log_debug(sync_id, "INFO", "FETCH_SUCCESS",
+                  f"Fetched {len(line_items)} line items")
+
+        # Store temp data in Postgres
+        store_line_items_tmp(sync_id, line_items)
+
+        # Build Redis
         clear_tmp_namespace()
         build_redis_structure(line_items, stats)
         promote_tmp_to_live(stats)
@@ -59,7 +74,8 @@ def run_full_sync():
             duration=duration
         )
 
-        logger.info("Sync completed successfully.")
+        log_debug(sync_id, "INFO", "SYNC_COMPLETE",
+                  f"Sync completed in {duration}s")
 
         return {
             "status": "success",
@@ -69,9 +85,13 @@ def run_full_sync():
     except Exception as e:
 
         duration = round(time.time() - start_time, 2)
+        error_trace = traceback.format_exc()
 
         logger.error("Sync failed")
-        logger.error(str(e))
+        logger.error(error_trace)
+
+        log_debug(sync_id, "ERROR", "SYNC_FAILED",
+                  str(e), {"trace": error_trace})
 
         finalize_sync_record(
             sync_id,
@@ -87,19 +107,133 @@ def run_full_sync():
         }
 
 
+# ========================================================
+# DEBUG LOGGING
+# ========================================================
 
-# --------------------------------------------------------
-# CLEAR TMP KEYS
-# --------------------------------------------------------
+def log_debug(sync_id, level, step, message, payload=None):
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""
+        INSERT INTO sync_debug_log (sync_id, level, step, message, payload)
+        VALUES (%s, %s, %s, %s, %s)
+    """, (
+        sync_id,
+        level,
+        step,
+        message,
+        json.dumps(payload) if payload else None
+    ))
+
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+# ========================================================
+# RAW SNAPSHOT STORAGE
+# ========================================================
+
+def store_raw_snapshot(sync_id, data):
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("""
+        INSERT INTO sync_raw_payload (sync_id, raw_json)
+        VALUES (%s, %s)
+    """, (
+        sync_id,
+        json.dumps(data)
+    ))
+
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+# ========================================================
+# TEMP POSTGRES STORAGE
+# ========================================================
+
+def store_line_items_tmp(sync_id, line_items):
+
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.execute("DELETE FROM sync_line_items_tmp WHERE sync_id = %s", (sync_id,))
+    cur.execute("DELETE FROM sync_line_item_targets_tmp WHERE sync_id = %s", (sync_id,))
+
+    for item in line_items:
+
+        cur.execute("""
+            INSERT INTO sync_line_items_tmp (
+                sync_id,
+                line_item_id,
+                title,
+                placement_type,
+                company_id,
+                creative_id,
+                media_url,
+                redirect_url,
+                video_wrapper,
+                active,
+                start_ts,
+                end_ts
+            ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        """, (
+            sync_id,
+            item["id"],
+            item["title"],
+            item["placement_type"]["label"],
+            item["company_id"],
+            item["creative_id"],
+            item["media_url"],
+            item["redirect_url"],
+            item["video_wrapper"],
+            item["active"],
+            item["start_ts"],
+            item["end_ts"],
+        ))
+
+        # Targeting
+        insert_targets(cur, sync_id, item)
+
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def insert_targets(cur, sync_id, item):
+
+    def insert(index_type, values):
+        if not values:
+            return
+        for val in values:
+            cur.execute("""
+                INSERT INTO sync_line_item_targets_tmp
+                (sync_id, line_item_id, index_type, value)
+                VALUES (%s, %s, %s, %s)
+            """, (sync_id, item["id"], index_type, val))
+
+    insert("topic", item.get("topics"))
+    insert("product_type", item.get("product_types"))
+    insert("product_group", item.get("product_groups"))
+    insert("about", item.get("about"))
+    insert("tag", item.get("tags"))
+    insert("leaderboard", item.get("leaderboard_targeting"))
+    insert("geo_include", item.get("geo_include"))
+    insert("geo_exclude", item.get("geo_exclude"))
+
+
+# ========================================================
+# REDIS BUILD
+# ========================================================
 
 def clear_tmp_namespace():
     for key in redis_client.scan_iter(f"{TMP_PREFIX}*"):
         redis_client.delete(key)
 
-
-# --------------------------------------------------------
-# BUILD REDIS STRUCTURE
-# --------------------------------------------------------
 
 def build_redis_structure(line_items, stats):
 
@@ -110,7 +244,6 @@ def build_redis_structure(line_items, stats):
 
         stats["placement_counts"][placement] += 1
 
-        # Placement list
         redis_client.rpush(
             f"{TMP_PREFIX}idx:placement:{placement}",
             line_id
@@ -134,16 +267,15 @@ def build_redis_structure(line_items, stats):
         )
         stats["redis_keys_created"] += 1
 
-        # Targeting sets
-        add_to_index("topic", item["topics"], line_id, stats)
-        add_to_index("product_type", item["product_types"], line_id, stats)
-        add_to_index("product_group", item["product_groups"], line_id, stats)
-        add_to_index("about", item["about"], line_id, stats)
-        add_to_index("tag", item["tags"], line_id, stats)
-        add_to_index("leaderboard", item["leaderboard_targeting"], line_id, stats)
-        add_to_index("geo", item["geo_include"], line_id, stats)
+        add_to_index("topic", item.get("topics"), line_id, stats)
+        add_to_index("product_type", item.get("product_types"), line_id, stats)
+        add_to_index("product_group", item.get("product_groups"), line_id, stats)
+        add_to_index("about", item.get("about"), line_id, stats)
+        add_to_index("tag", item.get("tags"), line_id, stats)
+        add_to_index("leaderboard", item.get("leaderboard_targeting"), line_id, stats)
+        add_to_index("geo_include", item.get("geo_include"), line_id, stats)
+        add_to_index("geo_exclude", item.get("geo_exclude"), line_id, stats)
 
-        # Delivery counter
         redis_client.set(
             f"{TMP_PREFIX}delivery:{placement}:{line_id}",
             0
@@ -151,15 +283,9 @@ def build_redis_structure(line_items, stats):
         stats["redis_keys_created"] += 1
 
 
-# --------------------------------------------------------
-# ADD TO INDEX
-# --------------------------------------------------------
-
 def add_to_index(index_name, values, line_id, stats):
-
     if not values:
         return
-
     for val in values:
         redis_client.sadd(
             f"{TMP_PREFIX}idx:{index_name}:{val}",
@@ -168,17 +294,23 @@ def add_to_index(index_name, values, line_id, stats):
         stats["target_indexes_created"] += 1
 
 
-# --------------------------------------------------------
-# ATOMIC PROMOTION
-# --------------------------------------------------------
+# ========================================================
+# SAFE PROMOTION
+# ========================================================
 
 def promote_tmp_to_live(stats):
 
-    # 1️⃣ Delete only live keys
-    for key in redis_client.scan_iter("pp:*"):
+    # Delete ONLY structural keys, NOT stats or memory
+    for key in redis_client.scan_iter("pp:idx:*"):
         redis_client.delete(key)
 
-    # 2️⃣ Rename tmp → live
+    for key in redis_client.scan_iter("pp:lineitem:*"):
+        redis_client.delete(key)
+
+    for key in redis_client.scan_iter("pp:delivery:*"):
+        redis_client.delete(key)
+
+    # Rename tmp → live
     for key in redis_client.scan_iter("pp_tmp:*"):
         live_key = key.replace("pp_tmp:", "pp:", 1)
         redis_client.rename(key, live_key)
